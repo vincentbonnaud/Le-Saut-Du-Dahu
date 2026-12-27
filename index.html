@@ -1,0 +1,403 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>La course du dahu</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#12324a;color:#fff;font:600 17px/1.4 system-ui,sans-serif}
+body{padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+#app{position:relative;max-width:700px;height:100%;margin:auto;overflow:hidden}
+canvas{width:100%;height:100%;display:block;touch-action:none;user-select:none;-webkit-user-select:none}
+#aide{width:100%;margin:6px 0 0;font-size:14px;text-align:center}
+#niveau{position:absolute;top:100px;left:12px;right:12px;padding:8px;border-radius:12px;background:#ffd23f;color:#222;text-align:center;font-size:22px;font-weight:800;pointer-events:none}
+#hud{flex-wrap:wrap;position:absolute;top:10px;left:12px;right:12px;display:flex;justify-content:space-between;font-size:20px;text-shadow:0 2px 3px #000;pointer-events:none}
+.ecran{position:absolute;inset:0;overflow:auto;padding:20px;text-align:center;background:#12324aee}
+input,button{width:100%;min-height:52px;margin:6px 0;border:0;border-radius:12px;font:inherit;font-size:18px;padding:10px}
+button{background:#ffd23f;color:#222;cursor:pointer}
+button.second{background:#d8e8f5}
+table{width:100%;border-collapse:collapse}
+td{padding:7px;border-bottom:1px solid #fff3}
+td:nth-child(2){text-align:left;word-break:break-word}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div id="app">
+  <canvas id="jeu"></canvas>
+  <div id="hud" hidden><span id="score"></span><span id="temps"></span><p id="aide">1 clic : sauter (et 1 fois de plus en l’air)<br>Glisser vers le bas : se rabattre au sol</p></div>
+
+  <div id="niveau" role="status" hidden></div>
+
+  <div class="ecran" id="accueil">
+    <h1>La course du dahu</h1>
+    <p>Touche pour sauter (2 fois max), glisse vers le bas pour redescendre.<br>Évite rochers, cabines et nuages !</p>
+    <input id="nom" aria-label="Nom du joueur" placeholder="Ton nom" maxlength="16">
+    <button id="go">Jouer</button>
+    <h2 class="titre-scores">Meilleurs scores</h2>
+    <table id="tableau1"></table>
+  </div>
+
+  <div class="ecran" id="fin" hidden>
+    <h1>Aïe, touché !</h1>
+    <p id="resultat"></p>
+    <button id="rejouer">Rejouer</button>
+    <button id="retour" class="second">Accueil</button>
+    <button id="quitter" class="second">Quitter</button>
+    <h2 class="titre-scores">Meilleurs scores</h2>
+    <table id="tableau2"></table>
+  </div>
+
+  <div class="ecran" id="adieu" hidden>
+    <h1>Merci d’avoir joué !</h1>
+    <p>Tu peux maintenant fermer la page.</p>
+    <button id="revenir">Revenir à l’accueil</button>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const cv = $('jeu'), g = cv.getContext('2d');
+const W = 640;               // largeur logique : identique sur tous les téléphones
+let H = 800, sol = 650;
+let dahu, rochers, etoiles, t, distance, bonus, attente, vitesse = 0, joue = false, avant, nom = '';
+let records = [], prochain = 'rocher';   // 'rocher', 'haut' ou 'cabine'
+let ski = 0, skis = [], tempete = 0, nuages = [];   // secondes de boost restantes, bonus à ramasser
+try { records = JSON.parse(localStorage.getItem('courseDahu')) || []; } catch (e) {}
+
+// Adapte le canvas à l'écran (net sur les écrans haute densité)
+function redimensionner() {
+  const r = cv.getBoundingClientRect(), d = window.devicePixelRatio || 1;
+  cv.width = r.width * d; cv.height = r.height * d;
+  H = W * r.height / r.width;
+  const ancien = sol; sol = H * 0.8;
+  if (dahu) dahu.y += sol - ancien;
+  g.setTransform(cv.width / W, 0, 0, cv.width / W, 0, 0);
+}
+addEventListener('resize', redimensionner);
+
+// Classement commun : colle ici l'adresse de ta base Firebase, entre les guillemets
+const FIREBASE_URL = 'https://jeudahu-default-rtdb.europe-west1.firebasedatabase.app';
+// Une seule ligne par joueur (majuscules ignorées) : son meilleur score
+function meilleurs(liste) {
+  const vus = new Set();
+  return [...liste].sort((a, b) => b.score - a.score).filter(x => {
+    const cle = x.nom.trim().toLowerCase();
+    return !vus.has(cle) && vus.add(cle);
+  }).slice(0, 10);
+}
+let general = null;               // classement en ligne, s'il a pu être chargé
+
+async function chargerGeneral() {
+  if (!FIREBASE_URL) return;
+  try {
+    const rep = await fetch(FIREBASE_URL.replace(/\/+$/, '') + '/scores.json', {cache: 'no-store'});
+    if (!rep.ok) throw new Error(rep.status);
+    general = Object.entries(await rep.json() || {})
+      .map(([nom, score]) => ({nom, score}));
+    general = meilleurs(general);
+  } catch (e) { general = null; }  // hors ligne : on montre les scores du téléphone
+  afficherScores();
+}
+
+async function envoyerScore(joueur, points) {
+  if (!FIREBASE_URL) return;
+  const cle = joueur.replace(/[.$#\[\]\/]/g, '-');   // caractères refusés par Firebase
+  try {
+    // La base refuse un score inférieur au record du joueur
+    await fetch(FIREBASE_URL.replace(/\/+$/, '') + '/scores/' + encodeURIComponent(cle) + '.json',
+      {method: 'PUT', body: JSON.stringify(points)});
+  } catch (e) {}
+  chargerGeneral();
+}
+
+function afficherScores() {
+  const liste = general || records;
+  document.querySelectorAll('.titre-scores').forEach(h =>
+    h.textContent = general ? 'Classement général' : 'Classement général indisponible : scores de ce téléphone');
+  for (const id of ['tableau1', 'tableau2']) {
+    $(id).replaceChildren(...(liste.length ? liste : [{nom: 'Aucun score', score: '–'}]).map((s, i) => {
+      const tr = document.createElement('tr');
+      for (const v of [i + 1, s.nom, s.score]) {
+        const td = document.createElement('td'); td.textContent = v; tr.append(td);
+      }
+      return tr;
+    }));
+  }
+}
+
+function demarrer() {
+  nom = $('nom').value.trim() || 'Anonyme';
+  try { localStorage.setItem('courseDahuNom', $('nom').value.trim()); } catch (e) {}
+  $('nom').blur();
+  $('accueil').hidden = $('fin').hidden = true; $('hud').hidden = false;
+  redimensionner();
+  dahu = {x: 90, y: sol, vy: 0, memoire: 0, relance: false};
+  rochers = []; etoiles = [];
+  t = distance = bonus = 0; attente = 1.4; prochain = 'rocher'; ski = -1; skis = []; tempete = 0; nuages = []; joue = true; avant = performance.now();
+}
+
+// On mémorise l'appui un court instant : un toucher juste avant l'atterrissage compte
+// Un appui au sol = saut ; un appui en l'air = second saut (un seul)
+function sauter() {
+  if (!joue) return;
+  if (dahu.y < sol && !dahu.relance) {
+    dahu.relance = true; dahu.memoire = 0;
+    dahu.vy = -740 * (1 + 0.25 * Math.min(t / 180, 1));
+  } else dahu.memoire = 0.12;   // saut mémorisé pour l'atterrissage
+}
+const score = () => Math.floor(distance / 50) + bonus;
+
+function maj(dt) {
+  t += dt;
+  const d = t / 180;                       // 1 = trois minutes
+  const n = Math.min(d, 1);
+  // Un niveau toutes les 15 secondes : +20 % de vitesse sur le précédent
+  const niveau = 1 + Math.floor(t / 15);
+  // Accélération progressive pendant les 3 premières secondes du nouveau niveau
+  const montee = niveau > 1 ? Math.min((t % 15) / 3, 1) : 1;
+  vitesse = 365 * Math.pow(1.2, niveau - 2 + montee);
+  $('niveau').hidden = !(niveau > 1 && t % 15 < 3);   // annonce de 3 secondes
+  $('niveau').textContent = 'Niveau ' + niveau;
+  ski -= dt;
+  if (ski > 0) vitesse *= 2.2;             // boost ski
+  distance += vitesse * dt;
+
+  // Saut : de plus en plus vif, hauteur constante
+  const k = 1 + 0.25 * n;
+  dahu.memoire -= dt;
+  if (dahu.memoire > 0 && dahu.y >= sol) { dahu.vy = -740 * k; dahu.memoire = 0; }
+  dahu.vy += 2200 * k * k * dt;
+  dahu.y += dahu.vy * dt;
+  if (dahu.y > sol) { dahu.y = sol; dahu.vy = 0; dahu.relance = false; }
+
+  // Obstacles : intervalle de plus en plus court
+  attente -= dt;
+  // Aucun obstacle ne doit atteindre le dahu pendant ces 3 secondes de transition
+  const arrivee = t + (W - 50) / vitesse, phase = arrivee % 15;
+  const pause = arrivee >= 14.9 && (phase < 3.1 || phase > 14.9);
+  if (attente <= 0 && !pause) {
+    // Rocher, rocher long ou cabine (on passe dessous)
+    const type = prochain;
+    if (type === 'cabine') rochers.push({x: W + 40, l: 48, cabine: true});
+    else if (type === 'haut') rochers.push({x: W + 80, l: 3 * (30 + Math.random() * 16), h: 30 + Math.random() * (14 + 18 * n)});
+    else rochers.push({x: W + 40, l: 30 + Math.random() * 16, h: 30 + Math.random() * (14 + 18 * n)});
+    attente = 1.45 - 0.85 * n + Math.random() * (0.7 - 0.62 * n);
+    const tirage = Math.random();
+    prochain = tirage < 0.3 ? 'cabine' : tirage < 0.45 && t > 15 && type !== 'haut' ? 'haut' : 'rocher';
+    // Marge pour sauter, atterrir ou redescendre
+    if ((type === 'cabine') !== (prochain === 'cabine')) attente += 0.15;
+    if (type === 'haut') attente += 0.25;     // rocher long : plus de marge après lui
+    // Ski très rare, au sol ou en saut (à la place de l'étoile)
+    if (ski <= 0 && !skis.length && Math.random() < 0.03)
+      skis.push({x: W + 40 + vitesse * attente / 2, y: sol - (Math.random() < 0.5 ? 30 : 140)});
+    else if (!nuages.length && tempete <= 0 && Math.random() < 0.03)
+      nuages.push({x: W + 40 + vitesse * attente / 2, y: sol - (Math.random() < 0.5 ? 30 : 140)});
+    else if (Math.random() < 0.6)
+      etoiles.push({x: W + 40 + vitesse * attente / 2, y: sol - (Math.random() < 0.5 ? 30 : 140)});
+  }
+  for (const r of rochers) {
+    r.x -= vitesse * dt;
+    // Collision (un peu indulgente)
+    const proche = r.x - r.l / 2 < dahu.x + 20 && r.x + r.l / 2 > dahu.x - 20;
+    if (ski <= -1 && proche && (r.cabine ? dahu.y < sol - 45 : dahu.y > sol - r.h + 8)) return terminer();
+  }
+  for (const e of etoiles) {
+    e.x -= vitesse * dt;
+    if (Math.hypot(e.x - dahu.x, e.y - (dahu.y - 30)) < 40) { e.prise = true; bonus += 10; }
+  }
+  for (const b of skis) {
+    b.x -= vitesse * dt;
+    if (Math.hypot(b.x - dahu.x, b.y - (dahu.y - 30)) < 45) { b.pris = true; ski = 6; }
+  }
+  skis = skis.filter(b => b.x > -40 && !b.pris);
+  // Nuage : tempête de neige pendant 4 secondes (le boost ski en protège)
+  tempete -= dt;
+  for (const c of nuages) {
+    c.x -= vitesse * dt;
+    if (Math.hypot(c.x - dahu.x, c.y - (dahu.y - 30)) < 45) { c.pris = true; if (ski <= 0) tempete = 4; }
+  }
+  nuages = nuages.filter(c => c.x > -40 && !c.pris);
+  rochers = rochers.filter(r => r.x > -100);
+  etoiles = etoiles.filter(e => e.x > -30 && !e.prise);
+  $('score').textContent = 'Score : ' + score();
+  $('temps').textContent = Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0')
+    + (ski > 0 ? '  🎿 ' + Math.ceil(ski) + ' s' : '');
+}
+
+function terminer() {
+  joue = false;
+  const s = score();
+  records = meilleurs([...records, {nom, score: s}]);
+  try { localStorage.setItem('courseDahu', JSON.stringify(records)); } catch (e) {}
+  $('resultat').textContent = nom + ' : ' + s + ' points en ' + $('temps').textContent.split('  ')[0];
+  afficherScores();
+  envoyerScore(nom, s);
+  $('hud').hidden = $('niveau').hidden = true; $('fin').hidden = false;
+  // Évite de relancer par accident en touchant trop tôt
+  $('rejouer').disabled = true; setTimeout(() => $('rejouer').disabled = false, 500);
+}
+
+function forme(points, couleur) {
+  g.beginPath(); points.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y));
+  g.closePath(); g.fillStyle = couleur; g.fill();
+}
+
+function dessiner() {
+  const ciel = g.createLinearGradient(0, 0, 0, sol);
+  ciel.addColorStop(0, '#3f7fbf'); ciel.addColorStop(1, '#d5ebf8');
+  g.fillStyle = ciel; g.fillRect(0, 0, W, H);
+  // Deux plans de montagnes qui défilent à des vitesses différentes
+  for (const [vit, haut, larg, couleur] of [[0.1, 320, 340, '#8fa9c4'], [0.25, 200, 260, '#5f7f9f']]) {
+    const dec = ((distance || 0) * vit) % larg;
+    for (let x = -dec - larg; x < W + larg; x += larg) {
+      forme([[x - 60, sol], [x + larg / 2, sol - haut], [x + larg + 60, sol]], couleur);
+      forme([[x + larg / 2, sol - haut], [x + larg / 2 + 50, sol - haut * 0.72], [x + larg / 2 + 10, sol - haut * 0.76], [x + larg / 2 - 45, sol - haut * 0.71]], '#fff');
+    }
+  }
+  g.fillStyle = '#f4f9fd'; g.fillRect(0, sol, W, H - sol);       // neige
+  g.fillStyle = '#b99a77'; g.fillRect(0, sol, W, 12);            // sentier
+  dessinerTelesiege();
+  if (!dahu) return;
+
+  for (const r of rochers) {
+    if (r.cabine) { dessinerCabine(r.x); continue; }
+    forme([[r.x - r.l / 2, sol], [r.x - r.l * 0.35, sol - r.h * 0.7], [r.x, sol - r.h], [r.x + r.l * 0.4, sol - r.h * 0.6], [r.x + r.l / 2, sol]], '#54545c');
+    forme([[r.x - r.l * 0.2, sol - r.h * 0.82], [r.x, sol - r.h], [r.x + r.l * 0.2, sol - r.h * 0.8]], '#fff');
+  }
+  for (const e of etoiles) dessinerForfait(e.x, e.y);
+  for (const b of skis) {
+    g.fillStyle = '#ffd23f'; g.beginPath(); g.arc(b.x, b.y, 24, 0, 7); g.fill();
+    dessinerSki(b.x - 6, b.y, -1.1); dessinerSki(b.x + 6, b.y, -2.0);
+  }
+  for (const c of nuages) dessinerNuage(c.x, c.y);
+  // Clignote pendant le répit après le boost
+  if (ski > 0 || ski <= -1 || Math.floor(t * 10) % 2) dessinerDahu();
+  if (joue && tempete > 0) dessinerTempete();
+}
+
+function dessinerNuage(x, y) {
+  for (const [couleur, marge] of [['#2f3d4d', 3], ['#9aaabc', 0]]) {
+    g.fillStyle = couleur;
+    for (const [dx, dy, r] of [[-15, 4, 13], [0, -5, 18], [17, 4, 13], [1, 7, 14]]) {
+      g.beginPath(); g.arc(x + dx, y + dy, r + marge, 0, 7); g.fill();
+    }
+  }
+}
+
+// Voile blanc (plus dense au loin) et flocons emportés par le vent
+function dessinerTempete() {
+  const force = Math.min(1, tempete * 2, (4 - tempete) * 4);   // apparition et fin en douceur
+  g.save(); g.globalAlpha = Math.max(0, force);
+  const voile = g.createLinearGradient(0, 0, W, 0);
+  voile.addColorStop(0, '#e8f1f833'); voile.addColorStop(0.3, '#e8f1f855'); voile.addColorStop(0.75, '#e8f1f879');
+  g.fillStyle = voile; g.fillRect(0, 0, W, H);
+  g.fillStyle = '#fff';
+  for (let i = 0; i < 160; i++) {
+    const x = ((i * 97 - t * (500 + i % 5 * 90)) % W + W) % W, y = (i * 61 + t * (160 + i % 7 * 30)) % H;
+    g.beginPath(); g.arc(x, y, 2 + i % 4, 0, 7); g.fill();
+  }
+  g.restore();
+}
+
+// Bonus classique : un « +10 » doré
+function dessinerForfait(x, y) {
+  g.font = '800 34px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.lineWidth = 6; g.lineJoin = 'round'; g.strokeStyle = '#12324a'; g.strokeText('+10', x, y);
+  g.fillStyle = '#ffd23f'; g.fillText('+10', x, y);
+}
+
+function dessinerSki(x, y, angle) {
+  g.save(); g.translate(x, y); g.rotate(angle);
+  g.strokeStyle = '#d9342b'; g.lineWidth = 6; g.lineCap = 'round';
+  g.beginPath(); g.moveTo(-20, 0); g.lineTo(18, 0); g.lineTo(24, -6); g.stroke();
+  g.restore();
+}
+
+// Câble et poteaux du télésiège, en arrière-plan
+function dessinerTelesiege() {
+  const haut = sol - 225, ecart = 420, dec = ((distance || 0) * 0.6) % ecart;
+  g.fillStyle = '#4b5b6b';
+  for (let x = 200 - dec; x < W + ecart; x += ecart) {
+    g.fillRect(x - 5, haut, 10, sol - haut);
+    g.fillRect(x - 22, haut - 4, 44, 7);
+  }
+  g.strokeStyle = '#27313b'; g.lineWidth = 3;
+  g.beginPath(); g.moveTo(0, haut); g.lineTo(W, haut); g.stroke();
+}
+
+// Cabine accrochée au câble
+function dessinerCabine(x) {
+  g.strokeStyle = '#27313b'; g.lineWidth = 5;
+  g.beginPath(); g.moveTo(x, sol - 225); g.lineTo(x, sol - 150); g.stroke();
+  g.fillStyle = '#d9342b'; g.beginPath(); g.roundRect ? g.roundRect(x - 24, sol - 152, 48, 48, 10) : g.rect(x - 24, sol - 152, 48, 48); g.fill();
+  g.fillStyle = '#cdeaff';
+  g.fillRect(x - 18, sol - 143, 16, 18); g.fillRect(x + 2, sol - 143, 16, 18);
+}
+
+function dessinerDahu() {
+  const {x, y} = dahu, pas = y < sol ? 0 : Math.sin(distance / 18) * 7;
+  if (ski > 0) {                            // halo et skis pendant le boost
+    g.fillStyle = '#ffd23f88'; g.beginPath(); g.arc(x, y - 35, 55, 0, 7); g.fill();
+    dessinerSki(x - 6, y, 0); dessinerSki(x + 18, y - 6, 0);
+  }
+  g.lineCap = 'round'; g.lineWidth = 7;
+  // Le dahu : pattes d'un côté plus courtes que de l'autre
+  [[-18, 0, '#5b3820'], [-6, -9, '#3f2716'], [10, 0, '#5b3820'], [22, -9, '#3f2716']].forEach(([dx, court, c], i) => {
+    g.strokeStyle = c; g.beginPath(); g.moveTo(x + dx, y - 28);
+    g.lineTo(x + dx + (i % 2 ? -pas : pas), y - 3 + court); g.stroke();
+  });
+  const rond = (cx, cy, rx, ry, c) => { g.fillStyle = c; g.beginPath(); g.ellipse(cx, cy, rx, ry, 0, 0, 7); g.fill(); };
+  rond(x, y - 34, 30, 18, '#8a5a36');           // corps
+  rond(x + 28, y - 52, 14, 13, '#a46e45');      // tête
+  rond(x + 33, y - 55, 2.5, 2.5, '#111');       // œil
+  g.strokeStyle = '#2e1d10'; g.lineWidth = 4;   // cornes
+  for (const d of [0, 9]) { g.beginPath(); g.arc(x + 14 + d, y - 64, 11, -1.6, 0.1); g.stroke(); }
+}
+
+// Boucle principale
+function boucle(maintenant) {
+  if (joue) {
+    const dt = Math.min((maintenant - avant) / 1000, 0.033); // pas de saut après une mise en pause
+    avant = maintenant;
+    maj(dt);
+  }
+  dessiner();
+  requestAnimationFrame(boucle);
+}
+
+// Toucher = saut ; glisser vers le bas = retour rapide au sol
+let departY = null;
+function plonger() {
+  if (!joue) return;
+  dahu.memoire = 0;                        // annule le saut mémorisé par ce toucher
+  if (dahu.y < sol) dahu.vy = Math.max(dahu.vy, 1500);
+}
+cv.addEventListener('pointerdown', e => { e.preventDefault(); departY = e.clientY; sauter(); });
+cv.addEventListener('pointermove', e => {
+  if (departY !== null && e.clientY - departY > 25) { departY = null; plonger(); }
+});
+for (const type of ['pointerup', 'pointercancel']) cv.addEventListener(type, () => departY = null);
+addEventListener('keydown', e => {
+  if (e.code === 'ArrowDown' && joue) { e.preventDefault(); plonger(); }
+  if (e.code === 'Space' && joue) { e.preventDefault(); if (!e.repeat) sauter(); }
+});
+$('go').onclick = $('rejouer').onclick = demarrer;
+$('nom').onkeydown = e => { if (e.key === 'Enter') demarrer(); };
+$('retour').onclick = () => { chargerGeneral(); $('fin').hidden = true; $('accueil').hidden = false; dahu = null; distance = 0; };
+
+try { $('nom').value = localStorage.getItem('courseDahuNom') || ''; } catch (e) {}
+
+// Quitter : le navigateur refuse souvent de fermer l'onglet, d'où l'écran d'au revoir
+$('quitter').onclick = () => { $('fin').hidden = true; $('adieu').hidden = false; dahu = null; distance = 0; window.close(); };
+$('revenir').onclick = () => { chargerGeneral(); $('adieu').hidden = true; $('accueil').hidden = false; };
+
+records = meilleurs(records);
+redimensionner();
+afficherScores();
+chargerGeneral();
+requestAnimationFrame(boucle);
+</script>
+</body>
+</html>
