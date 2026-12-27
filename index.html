@@ -287,8 +287,8 @@ function maj(dt) {
   musique(dt);
   const d = t / 180;                       // 1 = trois minutes
   const n = Math.min(d, 1);
-  // Un niveau toutes les 15 secondes : +15 % de vitesse sur le précédent
-  const niveau = 1 + Math.floor(t / 15);
+  // Un niveau toutes les 15 secondes : +12 % de vitesse sur le précédent
+  const niveau = 1 + Math.floor(t / 12);
   // Accélération progressive pendant les 3 premières secondes du nouveau niveau
   const montee = niveau > 1 ? Math.min((t % 15) / 3, 1) : 1;
   vitesse = 365 * Math.pow(1.15, niveau - 2 + montee);
@@ -326,7 +326,7 @@ function maj(dt) {
     if ((type === 'cabine') !== (prochain === 'cabine')) attente += 0.15;
     if (type === 'haut') attente += 0.25;     // rocher long : plus de marge après lui
     // Ski très rare, au sol ou en saut (à la place de l'étoile)
-    if (ski <= 0 && !skis.length && Math.random() < 0.045)
+    if (ski <= 0 && !skis.length && Math.random() < 0.095)
       skis.push({x: W + 40 + vitesse * attente / 2, y: sol - (Math.random() < 0.5 ? 30 : 140)});
     else if (!nuages.length && Math.random() < 0.09)
       nuages.push({x: W + 40 + vitesse * attente / 2, y: sol - (Math.random() < 0.5 ? 30 : 140)});
