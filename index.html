@@ -336,7 +336,7 @@ function maj(dt) {
     // Ski très rare, au sol ou en saut (à la place de l'étoile)
     if (ski <= 0 && !skis.length && Math.random() < 0.045)
       skis.push({x: W + 40 + vitesse * attente / 2, y: sol - (Math.random() < 0.5 ? 30 : 140)});
-    else if (!coeurs.length && Math.random() < 0.045)
+    else if (!coeurs.length && Math.random() < 0.15)
       coeurs.push({x: W + 40 + vitesse * attente / 2, y: sol - (Math.random() < 0.5 ? 30 : 140)});
     else if (!nuages.length && Math.random() < 0.09)
       nuages.push({x: W + 40 + vitesse * attente / 2, y: sol - (Math.random() < 0.5 ? 30 : 140)});
