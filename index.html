@@ -309,15 +309,15 @@ function maj(dt) {
   const d = t / 180;                       // 1 = trois minutes
   const n = Math.min(d, 1);
   // Un niveau toutes les 15 secondes : +15 % de vitesse sur le précédent
-  const niveau = 1 + Math.floor(t / 15);
+  const niveau = 1 + Math.floor(t / 12);
   // Accélération progressive pendant les 3 premières secondes du nouveau niveau
-  const montee = niveau > 1 ? Math.min((t % 15) / 3, 1) : 1;
+  const montee = niveau > 1 ? Math.min((t % 12) / 3, 1) : 1;
   vitesse = 365 * Math.pow(1.15, niveau - 2 + montee);
-  $('niveau').hidden = !(niveau > 1 && t % 15 < 3);   // annonce de 3 secondes
+  $('niveau').hidden = !(niveau > 1 && t % 12 < 3);   // annonce de 3 secondes
   $('niveau').textContent = 'Niveau ' + niveau;
   ski -= dt;
   fois2 -= dt;
-  if (ski > 0) vitesse *= 2.2;             // boost ski
+  if (ski > 0) vitesse *= 2.4;             // boost ski
   distance += vitesse * dt;
 
   // Saut : de plus en plus vif, hauteur constante
