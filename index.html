@@ -55,7 +55,7 @@ td:nth-child(2){text-align:left;word-break:break-word}
       <li><b>Toucher</b> : sauter. Toucher en l’air : second saut.</li>
       <li><b>Glisser vers le bas</b> : redescendre vite.</li>
       <li><b>Rochers</b> : saute par-dessus. <b>Cabines</b> : reste dessous.</li>
-      <li><b>Bonnet de Noël</b> : +10 points.</li>
+      <li><b>Bonnet de Noël</b> : +25 points.</li>
       <li><b>Étoile</b> : +200 points.</li>
       <li><b>Skis</b> : invincible et ultra rapide pendant 6 secondes.</li>
       <li><b>Flocon</b> : deux fois moins d’obstacles jusqu’à la fin du niveau. Pendant 15 secondes, points et durée des bonus doublés.</li>
@@ -423,7 +423,7 @@ function maj(dt) {
   }
   for (const e of etoiles) {
     e.x -= vitesse * dt;
-    if (Math.hypot(e.x - dahu.x, e.y - (dahu.y - 30)) < 40) { e.prise = true; bonus += fois2 > 0 ? 20 : 10; sons.bonus(); }
+    if (Math.hypot(e.x - dahu.x, e.y - (dahu.y - 30)) < 40) { e.prise = true; bonus += fois2 > 0 ? 50 : 25 ; sons.bonus(); }
   }
   for (const b of skis) {
     b.x -= vitesse * dt;
